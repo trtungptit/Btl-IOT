@@ -101,6 +101,16 @@ def test_thiet_bi_doi_trang_thai(am):
     assert am.on_state({"aerator": True}) == []
 
 
+def test_bat_thiet_bi_kem_du_kien_hoi_phuc(am):
+    am.on_state({"aerator": False, "pump": False})
+    am.on_twin({"do": 5.0, "recovery": {"pump_eta_s": 45.2, "aerator_eta_s": 26.4}})
+    msgs = am.on_state({"aerator": True, "pump": True})
+    assert msgs == [
+        "🔌 Máy sục khí BẬT (dự kiến ~26 s)",
+        "🔌 Bơm làm mát BẬT (dự kiến ~45 s)",
+    ]
+
+
 def test_esp32_im_lang(am, cfg):
     assert am.check_offline() == []       # chưa nhận số đo nào: chưa kết luận
     am.on_sensors({"temp": temp_tot(cfg)})
@@ -139,6 +149,12 @@ def test_format_status():
     assert "còn 120 s" in text and "cách đây 5 s" in text
     # Chưa có gì vẫn không lỗi
     assert "chưa" in format_status({}, topics, {})
+
+    # Có thêm dữ liệu hồi phục & điện năng (Nhóm 15.2)
+    latest["p/twin"]["recovery"] = {"pump_eta_s": 42.3, "aerator_eta_s": 0, "k_pump": 0.011802}
+    energy = {"total_wh": 0.9667, "total_kwh": 0.000967}
+    text2 = format_status(latest, topics, {"aerator": 0, "pump": 0}, now=105, energy=energy)
+    assert "bơm ~42 s" in text2 and "0.011802" in text2 and "0.9667 Wh" in text2
 
 
 def test_read_env(tmp_path):

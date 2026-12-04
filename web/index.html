@@ -38,10 +38,16 @@
     <!-- Cột trái: mô hình 3D -->
     <section class="panel scene-panel">
       <h2>Bản sao số của ao nuôi</h2>
-      <div id="scene" aria-label="Mô hình 3D ao nuôi"></div>
+      <div id="scene" aria-label="Mô hình 3D ao nuôi">
+        <div class="idw-legend" aria-hidden="true">
+          <span>Nóng / Thiếu DO</span>
+          <span class="idw-bar"></span>
+          <span>Mát (K2) / Giàu DO (K1)</span>
+        </div>
+      </div>
       <p class="muted small">
-        Mặt cắt ngang ao, nhìn từ phía trước. Màu nước đổi theo mức cảnh báo.
-        Bọt khí và viên đá sục xanh lá = máy sục BẬT; nước chảy xuống và ống xanh dương = bơm BẬT
+        Mặt cắt ngang ao, nhìn từ phía trước. Mặt nước hiển thị <strong>bản đồ phân bố không gian (IDW)</strong>:
+        vùng gần đá sủi K1 (xanh ngọc) và ống bơm K2 (xanh mát) lan rộng dần theo tiến trình hồi phục
         (theo trạng thái thật ESP32 báo về).
       </p>
     </section>
@@ -54,11 +60,12 @@
       </div>
 
       <div class="panel">
-        <h2>Điều khiển tay</h2>
+        <h2>Điều khiển tay &amp; Dự báo hồi phục</h2>
         <div class="control-row">
           <div>
             <strong>Máy sục khí</strong>
             <div id="aerator-state" class="muted">Chưa có trạng thái từ ESP32</div>
+            <div id="aerator-eta" class="muted small recovery-eta"></div>
           </div>
           <button id="btn-aerator" type="button" disabled>Bật sục khí</button>
         </div>
@@ -66,8 +73,13 @@
           <div>
             <strong>Bơm làm mát</strong>
             <div id="pump-state" class="muted">Chưa có trạng thái từ ESP32</div>
+            <div id="pump-eta" class="muted small recovery-eta"></div>
           </div>
           <button id="btn-pump" type="button" disabled>Bật bơm</button>
+        </div>
+        <div class="recovery-eval-row">
+          <div id="recovery-eval" class="recovery-eval muted small"></div>
+          <button id="btn-retrain" type="button" class="btn-secondary">Học lại k_pump</button>
         </div>
         <p class="muted small">
           Bấm nút chỉ gửi lệnh. Trạng thái trên màn hình chỉ đổi khi ESP32 báo lại.
@@ -78,8 +90,61 @@
 
     <!-- Hàng dưới: biểu đồ (app.js tự tạo mỗi biểu đồ một khung) -->
     <section class="panel charts-panel">
-      <h2>Biểu đồ 60 phút gần nhất</h2>
+      <h2>Biểu đồ 60 phút gần nhất &amp; Đường cong hồi phục mục tiêu</h2>
       <div id="charts" class="charts"></div>
+    </section>
+
+    <!-- Hàng cuối (Nhóm 15.2): Lịch sử cảnh báo & Thống kê điện năng tiêu thụ -->
+    <section class="panel-row">
+      <div class="panel">
+        <h2>Lịch sử cảnh báo</h2>
+        <div class="table-wrap">
+          <table class="alerts-table">
+            <thead>
+              <tr>
+                <th>Thời gian</th>
+                <th>Mức</th>
+                <th>Nội dung</th>
+              </tr>
+            </thead>
+            <tbody id="alerts-body">
+              <tr><td colspan="3" class="muted">Chưa có cảnh báo nào</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2>Thống kê điện năng tiêu thụ (24h gần nhất)</h2>
+        <div id="energy-summary" class="energy-summary muted small">Đang tải dữ liệu điện năng...</div>
+        <div id="energy-forecast" class="energy-forecast small"></div>
+        <div class="energy-chart-wrap">
+          <canvas id="energy-chart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Lịch sử dự đoán & đối chiếu sai số thực nghiệm -->
+    <section class="panel charts-panel">
+      <h2>Lịch sử dự đoán &amp; Sai số thực nghiệm</h2>
+      <div class="table-wrap">
+        <table class="alerts-table">
+          <thead>
+            <tr>
+              <th>Thời gian</th>
+              <th>Thiết bị</th>
+              <th>Đầu → Cuối</th>
+              <th>Dự đoán</th>
+              <th>Thực tế</th>
+              <th>Sai số</th>
+              <th>k_pump</th>
+            </tr>
+          </thead>
+          <tbody id="recovery-history-body">
+            <tr><td colspan="7" class="muted">Chưa có chu kỳ hồi phục nào được ghi nhận</td></tr>
+          </tbody>
+        </table>
+      </div>
     </section>
   </main>
 

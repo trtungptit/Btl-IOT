@@ -60,6 +60,18 @@ def init_db(db_path=DEFAULT_DB_PATH):
                    level TEXT,
                    message TEXT)"""
         )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS recovery_logs (
+                   id INTEGER PRIMARY KEY AUTOINCREMENT,
+                   ts INTEGER NOT NULL,
+                   device TEXT NOT NULL,
+                   start_val REAL,
+                   end_val REAL,
+                   pred_s REAL,
+                   actual_s REAL NOT NULL,
+                   error_s REAL,
+                   k_pump REAL)"""
+        )
 
 
 # ---------- Thêm bản ghi ----------
@@ -88,6 +100,19 @@ def add_alert(ts, kind, level, message, db_path=DEFAULT_DB_PATH):
         conn.execute(
             "INSERT INTO alerts (ts, kind, level, message) VALUES (?, ?, ?, ?)",
             (ts, kind, level, message),
+        )
+
+
+def add_recovery_log(
+    ts, device, start_val, end_val, pred_s, actual_s, error_s, k_pump=None, db_path=DEFAULT_DB_PATH
+):
+    """Ghi lịch sử đối chiếu thời gian hồi phục dự đoán vs thực tế (Nhóm 15.2)."""
+    with _connect(db_path) as conn:
+        conn.execute(
+            """INSERT INTO recovery_logs
+               (ts, device, start_val, end_val, pred_s, actual_s, error_s, k_pump)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+            (ts, device, start_val, end_val, pred_s, actual_s, error_s, k_pump),
         )
 
 
@@ -121,5 +146,19 @@ def get_latest_device_events(n=10, db_path=DEFAULT_DB_PATH):
     return _latest("device_events", n, db_path)
 
 
+def get_device_events_since(ts_from, db_path=DEFAULT_DB_PATH):
+    """Mọi sự kiện bật/tắt thiết bị có ts >= ts_from, CŨ nhất đứng đầu (để tính thời gian chạy & kWh)."""
+    with _connect(db_path) as conn:
+        rows = conn.execute(
+            "SELECT * FROM device_events WHERE ts >= ? ORDER BY ts ASC, id ASC",
+            (ts_from,),
+        )
+        return [dict(row) for row in rows]
+
+
 def get_latest_alerts(n=10, db_path=DEFAULT_DB_PATH):
     return _latest("alerts", n, db_path)
+
+
+def get_latest_recovery_logs(n=30, db_path=DEFAULT_DB_PATH):
+    return _latest("recovery_logs", n, db_path)

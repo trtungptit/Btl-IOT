@@ -14,7 +14,7 @@ from pathlib import Path
 
 import paho.mqtt.client as mqtt
 
-from server import control, db, do_model
+from server import control, db, do_model, group15_2_recovery
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / "config" / "config.json"
 
@@ -63,7 +63,13 @@ class MqttHandler:
 
         self.devices = {}      # trạng thái thiết bị gần nhất từ pond1/state
         self.do = None         # DO ước tính hiện tại (mg/L)
+        self.last_temp = None  # nhiệt độ hợp lệ gần nhất (phục vụ đánh giá chu kỳ bơm)
         self.last_time = None  # lúc nhận số đo trước (để tính dt)
+
+        # Mô hình dự đoán thời gian hồi phục & theo dõi sai số thực nghiệm (Nhóm 15.2)
+        self.recovery = group15_2_recovery.RecoveryTracker(config)
+        self._last_alert_level = "ok"
+        self._last_alert_ts = 0
 
     # ---------- Kết nối broker ----------
     def _tao_client(self):
@@ -152,12 +158,18 @@ class MqttHandler:
         )
 
         if do_est is not None:
+            self.last_temp = temp
+            all_vals = {**values, **extra}
+            level = self._tinh_level(all_vals, do_est)
+            self._ghi_canh_bao(ts, level, all_vals, do_est)
+
             twin = {
                 "v": 1,
                 "ts": ts,
                 "do": round(do_est, 2),
                 "do_sat": round(do_model.do_sat(temp), 2),
-                "level": self._tinh_level({**values, **extra}, do_est),
+                "level": level,
+                "recovery": self.recovery.compute(temp, do_est, self.devices),
             }
             self.client.publish(self.topic_twin, json.dumps(twin))
             print(f"[twin ] {twin}")
@@ -227,6 +239,35 @@ class MqttHandler:
                 return "warning"
         return "ok"
 
+    def _ghi_canh_bao(self, ts, level, values, do_est):
+        """Lưu lịch sử cảnh báo vào bảng alerts khi mức chuyển sang warning/danger (tránh spam mỗi 5 s)."""
+        if level == "ok":
+            self._last_alert_level = "ok"
+            return
+        if level == self._last_alert_level and (ts - self._last_alert_ts) < 60:
+            return
+
+        reasons = []
+        kind = "sensor"
+        if do_est < self.config["do_model"]["aerator_on_below"]:
+            kind = "do"
+            reasons.append(f"DO thấp ({do_est:.2f} mg/L)")
+        for sid, cfg in self.sensors.items():
+            v = values.get(sid)
+            if v is None:
+                continue
+            low, high = cfg["warn_range"]
+            if not (low <= v <= high):
+                if kind == "sensor":
+                    kind = sid
+                unit = cfg.get("unit", "")
+                reasons.append(f"{cfg.get('label', sid)}={v:.2f}{unit} (ngưỡng {low}–{high})")
+
+        msg = "; ".join(reasons) if reasons else f"Mức cảnh báo: {level}"
+        db.add_alert(ts, kind, level, msg, self.db_path)
+        self._last_alert_level = level
+        self._last_alert_ts = ts
+
     # ---------- Nhận trạng thái thiết bị ----------
     def handle_state(self, data):
         ts = int(time.time())
@@ -238,6 +279,9 @@ class MqttHandler:
                 # source = ai ra lệnh gần nhất cho thiết bị này ("auto"/"manual")
                 source = self.controller.source_for(device)
                 db.add_device_event(ts, device, on, source, self.db_path)
+                self.recovery.on_device_state(
+                    device, on, ts, self.last_temp, self.do, self.db_path
+                )
                 print(f"[state] {device} -> {'BẬT' if on else 'TẮT'} ({source})")
             self.devices[device] = on
         self.controller.update_state(data)

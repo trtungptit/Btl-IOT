@@ -5,6 +5,8 @@ firmware/pond_node/secrets.h
 # Dữ liệu chạy
 data/*
 !data/.gitkeep
+!data/recovery_model.json
+!data/simulated_pump_cooling.csv
 *.log
 
 # Python
