@@ -15,6 +15,8 @@ import asyncio
 import time
 from pathlib import Path
 
+from server import db, group15_2_recovery
+
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 OFFLINE_CHECK_PERIOD_S = 5   # bao lâu kiểm tra "ESP32 im lặng" một lần (nhịp kiểm tra, không phải ngưỡng)
 
@@ -44,6 +46,7 @@ class AlertManager:
         self.last_sent = {}      # key -> giờ gửi gần nhất
         self.active = {}         # key -> {"text": câu báo lỗi, "notified": đã gửi chưa}
         self.devices = {}        # trạng thái thiết bị gần nhất
+        self.last_recovery = {}  # dự đoán hồi phục gần nhất từ pond1/twin (Nhóm 15.2)
         self.last_sensor_time = None  # giờ (theo clock) nhận số đo gần nhất
 
     # ---------- Vào ----------
@@ -70,6 +73,9 @@ class AlertManager:
         return out
 
     def on_twin(self, data):
+        rec = data.get("recovery")
+        if isinstance(rec, dict):
+            self.last_recovery = rec
         do = data.get("do")
         if not isinstance(do, (int, float)):
             return []
@@ -91,7 +97,13 @@ class AlertManager:
                 continue  # lần đầu biết trạng thái hoặc không đổi: không nhắn
             # Mỗi chiều (bật/tắt) là một loại riêng, để bơm chạy theo đợt không nhắn liên tục
             key = f"device:{device}:{'on' if on else 'off'}"
-            out += self._event(key, f"🔌 {ten} {'BẬT' if on else 'TẮT'}")
+            text = f"🔌 {ten} {'BẬT' if on else 'TẮT'}"
+            if on:
+                eta_key = "pump_eta_s" if device == "pump" else "aerator_eta_s"
+                eta = self.last_recovery.get(eta_key)
+                if isinstance(eta, (int, float)) and eta > 0:
+                    text += f" (dự kiến ~{int(round(eta))} s)"
+            out += self._event(key, text)
         return out
 
     def check_offline(self):
@@ -143,11 +155,12 @@ class AlertManager:
 # =====================================================================
 # 2. TRẢ LỜI /status (thuần, dễ test)
 # =====================================================================
-def format_status(latest, topics, pause_remaining, now=None):
+def format_status(latest, topics, pause_remaining, now=None, energy=None):
     """Tạo câu trả lời /status từ tin mới nhất (hub.latest).
 
     topics: {"sensors": ..., "twin": ..., "state": ...} tên chủ đề đầy đủ
     pause_remaining: {"aerator": giây còn tạm dừng tự động, ...}
+    energy: dict kết quả compute_energy_stats (tuỳ chọn)
     """
     sensors = latest.get(topics["sensors"]) or {}
     twin = latest.get(topics["twin"]) or {}
@@ -173,6 +186,31 @@ def format_status(latest, topics, pause_remaining, now=None):
             if left > 0:
                 text += f" (tay, tự động tạm dừng còn {int(left)} s)"
             lines.append(text)
+
+    # Thông tin dự báo hồi phục (Nhóm 15.2)
+    rec = twin.get("recovery")
+    if isinstance(rec, dict):
+        p_eta = rec.get("pump_eta_s")
+        a_eta = rec.get("aerator_eta_s")
+        eta_parts = []
+        if isinstance(p_eta, (int, float)) and p_eta > 0:
+            eta_parts.append(f"bơm ~{int(round(p_eta))} s")
+        if isinstance(a_eta, (int, float)) and a_eta > 0:
+            eta_parts.append(f"sục khí ~{int(round(a_eta))} s")
+        if eta_parts:
+            lines.append(f"⏱ Dự kiến hồi phục: {', '.join(eta_parts)}")
+        elif p_eta == 0 and a_eta == 0:
+            lines.append("⏱ Hồi phục: đã đạt ngưỡng an toàn")
+        if rec.get("k_pump") is not None:
+            lines.append(f"Mô hình: k_pump = {rec['k_pump']} s⁻¹")
+
+    # Thống kê điện năng 24h (Nhóm 15.2)
+    if isinstance(energy, dict):
+        tot_wh = energy.get("total_wh", 0)
+        tot_kwh = energy.get("total_kwh", 0)
+        cost_vnd = tot_kwh * 2500
+        lines.append(f"⚡ Điện năng 24h: {tot_wh} Wh ({tot_kwh} kWh · ~{cost_vnd:.2f} đ)")
+
     ts = twin.get("ts")
     if ts:
         now = time.time() if now is None else now
@@ -297,7 +335,14 @@ class TelegramBot:
     async def _cmd_status(self, update, context):
         # Không có cooldown cho /status
         pause = self.handler.controller.pause_remaining()
-        await update.message.reply_text(format_status(self.hub.latest, self.topics, pause))
+        now_ts = int(time.time())
+        events = db.get_device_events_since(now_ts - 86400, self.handler.db_path)
+        energy = group15_2_recovery.compute_energy_stats(
+            events, now_ts, current_devices=self.handler.devices
+        )
+        await update.message.reply_text(
+            format_status(self.hub.latest, self.topics, pause, energy=energy)
+        )
 
     async def _cmd_aerator(self, update, context):
         await self._device_cmd(update, "aerator", context.args)

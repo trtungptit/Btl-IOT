@@ -106,6 +106,28 @@ main {
   background: #e9eff3;
 }
 #scene canvas { position: absolute; inset: 0; display: block; }
+.idw-legend {
+  position: absolute;
+  left: 0.65rem;
+  bottom: 0.65rem;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.25rem 0.55rem;
+  border-radius: 999px;
+  background: rgba(252, 252, 251, 0.86);
+  border: 1px solid var(--border);
+  font-size: 0.72rem;
+  color: var(--ink-2);
+  pointer-events: none;
+}
+.idw-bar {
+  width: 72px;
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #c0504d 0%, #d1a93a 35%, #3fa6a0 65%, #16c478 85%, #18a8d8 100%);
+}
 
 /* ===== Thẻ số đo ===== */
 .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
@@ -160,5 +182,111 @@ button:focus-visible { outline: 3px solid #86b6ef; outline-offset: 2px; }
 
 .chart-box h3 { font-size: 0.9rem; margin: 0 0 0.25rem; color: var(--ink-2); font-weight: 600; }
 .chart-wrap { position: relative; height: 190px; }  /* Chart.js cần khung có chiều cao cố định */
+
+/* ===== Nhóm 15.2: Dự báo hồi phục, Lịch sử cảnh báo & Điện năng ===== */
+.recovery-eta {
+  display: inline-block;
+  margin-top: 0.25rem;
+  padding: 0.15rem 0.5rem;
+  border-radius: 6px;
+  font-weight: 600;
+}
+.recovery-eta:empty { display: none; }
+.eta-active {
+  background: #eaf3fd;
+  border: 1px solid #b8d4f7;
+  color: #1957a6;
+}
+.eta-ok {
+  background: #edf9ed;
+  border: 1px solid #b5e3b5;
+  color: #0b7a0b;
+}
+.eta-warn {
+  background: #fff5dc;
+  border: 1px solid var(--warning);
+  color: #8a5a00;
+}
+
+.recovery-eval-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: 0.5rem;
+}
+.recovery-eval {
+  flex: 1;
+  padding: 0.45rem 0.6rem;
+  border-radius: 6px;
+  background: #f4f4f1;
+  border: 1px solid var(--border);
+}
+.recovery-eval.anomaly {
+  background: #fff5dc;
+  border-color: var(--warning);
+  color: #7a4d00;
+  font-weight: 500;
+}
+button.btn-secondary {
+  min-width: auto;
+  padding: 0.42rem 0.75rem;
+  font-size: 0.85rem;
+  background: var(--surface);
+  color: var(--series);
+  border: 1px solid var(--series);
+  white-space: nowrap;
+}
+button.btn-secondary:hover:not(:disabled) {
+  background: #eaf3fd;
+  filter: none;
+}
+
+.energy-forecast {
+  margin-bottom: 0.6rem;
+  padding: 0.35rem 0.55rem;
+  border-radius: 6px;
+  background: #eaf3fd;
+  border: 1px solid #c5dcf8;
+  color: #1957a6;
+  font-weight: 500;
+}
+.energy-forecast:empty { display: none; }
+
+.panel-row {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+@media (max-width: 800px) {
+  .panel-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+.table-wrap {
+  max-height: 230px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.alerts-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.alerts-table th, .alerts-table td {
+  text-align: left;
+  padding: 0.45rem 0.6rem;
+  border-bottom: 1px solid var(--border);
+}
+.alerts-table thead th {
+  position: sticky;
+  top: 0;
+  background: #f4f4f1;
+  font-weight: 600;
+}
+
+.energy-summary { margin-bottom: 0.6rem; }
+.energy-chart-wrap { position: relative; height: 185px; }
 
 footer { padding: 0 1rem 1rem; }

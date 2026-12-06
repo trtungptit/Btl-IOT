@@ -22,7 +22,7 @@ from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnec
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from server import control, db
+from server import control, db, group15_2_recovery
 
 DEFAULT_WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 QUEUE_SIZE = 100  # mỗi trình duyệt có hàng đợi riêng; đầy (trình duyệt quá chậm) thì bỏ tin mới
@@ -150,6 +150,46 @@ def create_app(handler, hub, web_dir=DEFAULT_WEB_DIR, start_mqtt=False, bot=None
         """Số đo trong `minutes` phút gần nhất (tính theo giờ server lúc nhận tin), cũ nhất đứng đầu."""
         since = int(time.time()) - minutes * 60
         return {"minutes": minutes, "readings": db.get_readings_since(since, handler.db_path)}
+
+    @app.get("/api/recovery")
+    def recovery_status():
+        """Thông tin mô hình dự đoán hồi phục & sai số thực nghiệm (Nhóm 15.2)."""
+        tracker = handler.recovery
+        return {
+            "k_pump": round(tracker.k_pump, 6),
+            "t_env_c": tracker.t_env_c,
+            "model_info": tracker.model_info,
+            "latest": tracker.last_snapshot,
+            "last_pump_eval": tracker.last_pump_eval,
+        }
+
+    @app.post("/api/recovery/retrain")
+    def recovery_retrain():
+        """Học lại hệ số k_pump thủ công từ lịch sử chạy bơm thực tế trong pond.db."""
+        try:
+            result = handler.recovery.retrain_from_db(handler.db_path)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"ok": True, **result}
+
+    @app.get("/api/recovery/history")
+    def recovery_history(limit: int = Query(30, ge=1, le=200)):
+        """Lịch sử đối chiếu thời gian hồi phục dự đoán vs thực tế (bơm & sục khí)."""
+        return {"logs": db.get_latest_recovery_logs(limit, handler.db_path)}
+
+    @app.get("/api/alerts")
+    def alerts(limit: int = Query(50, ge=1, le=500)):
+        """Lịch sử cảnh báo mới nhất từ bảng alerts."""
+        return {"alerts": db.get_latest_alerts(limit, handler.db_path)}
+
+    @app.get("/api/energy")
+    def energy(hours: int = Query(24, ge=1, le=720)):
+        """Thống kê thời gian hoạt động và điện năng tiêu thụ (Wh / kWh) trong N giờ gần nhất."""
+        now_ts = int(time.time())
+        since = now_ts - hours * 3600
+        events = db.get_device_events_since(since, handler.db_path)
+        stats = group15_2_recovery.compute_energy_stats(events, now_ts, current_devices=handler.devices)
+        return {"hours": hours, **stats}
 
     @app.post("/api/cmd/{device}")
     def command(device: str, body: CmdBody):

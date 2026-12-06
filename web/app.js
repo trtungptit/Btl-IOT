@@ -768,26 +768,59 @@ function createPondModel(container, geometry) {
   // =====================================================================
   // NƯỚC
   // =====================================================================
-  // Mặt trước của khối nước (mặt phẳng cắt): trong hơn ở gần mặt, đậm dần xuống sâu
+  const idwCoolColor = new THREE.Color(0x18a8d8); // vùng nước mát gần ống bơm K2
+  const idwOxyColor = new THREE.Color(0x16c478);  // vùng giàu oxy gần đá sủi K1
+  const idwSpreadUniform = { value: new THREE.Vector2(0, 0) }; // dùng chung cho cả mặt cắt & mặt trên
+  const idwPumpPos2D = { value: new THREE.Vector2(0, 0.2) };   // (outletX, surfaceY) trên mặt cắt ngang
+  const idwAerPos2D = { value: new THREE.Vector2(0, 0.03) };   // (stoneX, đáy ao) trên mặt cắt ngang
+
+  // Mặt trước của khối nước (mặt phẳng cắt): trong hơn ở gần mặt, đậm dần xuống sâu + IDW chuyển sắc theo (x, y)
   const frontMat = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
-    uniforms: { uColor: { value: waterCurrent }, uSurfaceY: UW.uSurfaceY, uTime: UW.uTime },
+    uniforms: {
+      uColor: { value: waterCurrent },
+      uCoolColor: { value: idwCoolColor },
+      uOxyColor: { value: idwOxyColor },
+      uPumpPos: idwPumpPos2D,
+      uAerPos: idwAerPos2D,
+      uIdwSpread: idwSpreadUniform,
+      uSurfaceY: UW.uSurfaceY,
+      uTime: UW.uTime,
+    },
     vertexShader: `
-      varying float vY;
+      varying vec3 vPos;
       void main() {
         vec4 wp = modelMatrix * vec4(position, 1.0);
-        vY = wp.y;
+        vPos = wp.xyz;
         gl_Position = projectionMatrix * viewMatrix * wp;
       }`,
     fragmentShader: `
-      uniform vec3 uColor;
+      uniform vec3 uColor, uCoolColor, uOxyColor;
+      uniform vec2 uPumpPos, uAerPos, uIdwSpread;
       uniform float uSurfaceY, uTime;
-      varying float vY;
+      varying vec3 vPos;
       void main() {
-        float d = clamp((uSurfaceY - vY) / max(uSurfaceY, 0.001), 0.0, 1.0);
-        vec3 col = uColor * mix(1.3, 0.55, d);
-        float a = mix(0.1, 0.5, d) + 0.025 * sin(vY * 140.0 + uTime * 1.3);
+        float d = clamp((uSurfaceY - vPos.y) / max(uSurfaceY, 0.001), 0.0, 1.0);
+        float sp1 = smoothstep(0.0, 1.0, uIdwSpread.x);
+        float sp2 = smoothstep(0.0, 1.0, uIdwSpread.y);
+
+        // IDW 2D trên mặt cắt ngang (x, y): vùng nước mát từ đầu bơm phải lan xuống,
+        // vùng giàu oxy từ đá sủi đáy trái lan lên và sang phải theo tiến độ hồi phục.
+        vec2 p = vPos.xy;
+        float d0 = length(p - vec2(0.0, uSurfaceY * 0.5)) + 0.14;
+        float d1 = length(p - uPumpPos) + mix(0.04, 0.16, sp1);
+        float d2 = length(p - uAerPos) + mix(0.04, 0.16, sp2);
+        float w0 = 1.0 / (d0 * d0);
+        float w1 = (1.0 / (d1 * d1)) * (sp1 * 3.2);
+        float w2 = (1.0 / (d2 * d2)) * (sp2 * 3.2);
+        vec3 c1 = mix(uColor, uCoolColor, sp1);
+        vec3 c2 = mix(uColor, uOxyColor, sp2);
+        vec3 idwCol = (w0 * uColor + w1 * c1 + w2 * c2) / max(w0 + w1 + w2, 0.0001);
+
+        vec3 col = idwCol * mix(1.28, 0.58, d);
+        float boost = clamp(max(sp1, sp2) * 0.12, 0.0, 0.12);
+        float a = mix(0.14 + boost, 0.54 + boost * 0.5, d) + 0.025 * sin(vPos.y * 140.0 + uTime * 1.3);
         gl_FragColor = vec4(col, a);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -808,7 +841,7 @@ function createPondModel(container, geometry) {
   water.frustumCulled = false;
   scene.add(water);
 
-  // Mặt nước: sóng gợn, phản chiếu bầu trời (càng nhìn chếch càng phản chiếu), vệt nắng, gợn tròn khi bơm/sục chạy
+  // Mặt nước: sóng gợn, phản chiếu bầu trời, gợn tròn và bản đồ phân bố không gian IDW (Nhóm 15.2)
   const skyTop = new THREE.Color().setRGB(0.42, 0.62, 0.88, THREE.SRGBColorSpace);
   const skyHorizon = new THREE.Color().setRGB(0.85, 0.92, 0.97, THREE.SRGBColorSpace);
   const surfaceMat = new THREE.ShaderMaterial({
@@ -820,8 +853,11 @@ function createPondModel(container, geometry) {
       uColor: { value: waterCurrent },
       uSkyTop: { value: skyTop },
       uSkyHorizon: { value: skyHorizon },
-      uRipple1: { value: new THREE.Vector3(0, 0, 0) }, // x, z, độ mạnh (gợn tròn do ống bơm)
-      uRipple2: { value: new THREE.Vector3(0, 0, 0) }, // gợn do bọt khí nổi lên
+      uCoolColor: { value: idwCoolColor },
+      uOxyColor: { value: idwOxyColor },
+      uRipple1: { value: new THREE.Vector3(0, 0, 0) }, // x, z, độ mạnh (ống bơm K2)
+      uRipple2: { value: new THREE.Vector3(0, 0, 0) }, // x, z, độ mạnh (đá sủi K1)
+      uIdwSpread: idwSpreadUniform,                    // dùng chung với mặt cắt ngang
     },
     vertexShader: `
       varying vec3 vPos;
@@ -832,7 +868,8 @@ function createPondModel(container, geometry) {
       }`,
     fragmentShader: `
       uniform float uTime;
-      uniform vec3 uColor, uSkyTop, uSkyHorizon, uRipple1, uRipple2;
+      uniform vec3 uColor, uSkyTop, uSkyHorizon, uCoolColor, uOxyColor, uRipple1, uRipple2;
+      uniform vec2 uIdwSpread;
       varying vec3 vPos;
       float height(vec2 p) {
         float h = sin(p.x * 22.0 + uTime * 1.3) * 0.5 + sin(p.y * 27.0 - uTime * 1.7) * 0.5
@@ -853,10 +890,27 @@ function createPondModel(container, geometry) {
         float fres = pow(1.0 - max(dot(n, V), 0.0), 3.0);
         vec3 R = reflect(-V, n);
         vec3 sky = mix(uSkyHorizon, uSkyTop, clamp(R.y * 1.5, 0.0, 1.0));
-        vec3 col = mix(uColor * 0.9, sky, clamp(fres * 0.6 + 0.03, 0.0, 1.0));
+
+        // Nội suy không gian IDW (Inverse Distance Weighting, p = 2) từ 3 điểm:
+        // vùng nền/góc xa (p0), đầu ống bơm K2 (uRipple1.xy), và đá sủi K1 (uRipple2.xy).
+        // Dùng smoothstep liên tục từ 0 để màu lan tỏa/thu lại mượt mà, không bị nháy bậc.
+        float sp1 = smoothstep(0.0, 1.0, uIdwSpread.x);
+        float sp2 = smoothstep(0.0, 1.0, uIdwSpread.y);
+        float d0 = length(p - vec2(0.0, -0.14)) + 0.06;
+        float d1 = length(p - uRipple1.xy) + mix(0.04, 0.14, sp1);
+        float d2 = length(p - uRipple2.xy) + mix(0.04, 0.14, sp2);
+        float w0 = 1.0 / (d0 * d0);
+        float w1 = (1.0 / (d1 * d1)) * (sp1 * 2.8);
+        float w2 = (1.0 / (d2 * d2)) * (sp2 * 2.8);
+        vec3 c1 = mix(uColor, uCoolColor, sp1);
+        vec3 c2 = mix(uColor, uOxyColor, sp2);
+        vec3 idwColor = (w0 * uColor + w1 * c1 + w2 * c2) / max(w0 + w1 + w2, 0.0001);
+
+        vec3 col = mix(idwColor * 0.95, sky, clamp(fres * 0.52 + 0.03, 0.0, 1.0));
         vec3 Ldir = normalize(vec3(0.55, 1.4, 1.0));
         col += vec3(1.0, 0.95, 0.85) * pow(max(dot(reflect(-Ldir, n), V), 0.0), 110.0) * 1.3;
-        gl_FragColor = vec4(col, mix(0.16, 0.7, clamp(fres * 1.1, 0.0, 1.0)));
+        float heatBoost = clamp(max(sp1, sp2) * 0.16, 0.0, 0.16);
+        gl_FragColor = vec4(col, mix(0.22 + heatBoost, 0.74, clamp(fres * 1.1, 0.0, 1.0)));
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
@@ -978,10 +1032,14 @@ function createPondModel(container, geometry) {
   drops.renderOrder = 3;
   scene.add(drops);
 
-  // Vị trí các gợn tròn trên mặt nước (nơi nước rơi xuống, nơi bọt khí nổi lên)
+  // Vị trí các gợn tròn trên mặt nước & tọa độ nguồn IDW trên mặt cắt ngang
   surfaceMat.uniforms.uRipple1.value.set(outletX, 0, 0);
   surfaceMat.uniforms.uRipple2.value.set(stoneX, 0, 0);
+  idwPumpPos2D.value.set(outletX, surfaceY);
+  idwAerPos2D.value.set(stoneX, 0.03);
   let ripple1 = 0, ripple2 = 0;
+  let spreadPump = 0, spreadAer = 0;
+  let spreadPumpTarget = 0, spreadAerTarget = 0;
 
   // --- Các hàm cho bên ngoài gọi ---
   function setLevel(level) {
@@ -990,10 +1048,16 @@ function createPondModel(container, geometry) {
   function setAerator(on) {
     bubbles.visible = on;
     stoneMat.color.set(on ? 0x2f9e44 : 0x555555); // viên đá sục xanh lá khi máy chạy
+    if (!on) spreadAerTarget = 0;
   }
   function setPump(on) {
     drops.visible = on;
     pipeMat.color.set(on ? 0x2f86e0 : 0xc9ced3); // ống bơm xanh dương khi bơm chạy
+    if (!on) spreadPumpTarget = 0;
+  }
+  function setSpatialRecovery(pumpRatio, aerRatio) {
+    spreadPumpTarget = Math.min(Math.max(pumpRatio || 0, 0), 1);
+    spreadAerTarget = Math.min(Math.max(aerRatio || 0, 0), 1);
   }
 
   // Gọi mỗi khung hình: nước đổi màu, bọt khí nổi, giọt nước rơi, cây đung đưa
@@ -1001,7 +1065,8 @@ function createPondModel(container, geometry) {
   function update(dt) {
     time += dt;
     UW.uTime.value = time;
-    waterCurrent.lerp(waterTarget, 0.08);
+    // Nội suy mượt theo dt thực tế (không phụ thuộc FPS)
+    waterCurrent.lerp(waterTarget, 1 - Math.exp(-dt * 2.2));
 
     if (bubbles.visible) {
       for (let i = 0; i < BUBBLES; i++) {
@@ -1018,28 +1083,40 @@ function createPondModel(container, geometry) {
       }
       dropGeo.attributes.position.needsUpdate = true;
     }
-    // Gợn nước hiện dần khi thiết bị chạy, tắt dần khi dừng
+    // Gợn nước và độ lan tỏa bản đồ IDW hiện dần khi thiết bị chạy, tắt dần khi dừng
     ripple1 += ((drops.visible ? 1 : 0) - ripple1) * Math.min(dt * 3, 1);
     ripple2 += ((bubbles.visible ? 1 : 0) - ripple2) * Math.min(dt * 3, 1);
     surfaceMat.uniforms.uRipple1.value.z = ripple1;
     surfaceMat.uniforms.uRipple2.value.z = ripple2;
 
+    const pGoal = drops.visible ? Math.max(0.35, spreadPumpTarget) : 0;
+    const aGoal = bubbles.visible ? Math.max(0.35, spreadAerTarget) : 0;
+    const spreadAlpha = 1 - Math.exp(-dt * 1.4);
+    spreadPump += (pGoal - spreadPump) * spreadAlpha;
+    spreadAer += (aGoal - spreadAer) * spreadAlpha;
+    surfaceMat.uniforms.uIdwSpread.value.set(spreadPump, spreadAer);
+
     renderer.render(scene, camera);
   }
 
-  // Khung vẽ co giãn theo kích thước ô chứa; camera tự canh lại cho vừa khung
+  // Khung vẽ co giãn theo kích thước ô chứa; vẽ lại ngay sau setSize để không chớp trắng 1 frame
+  let lastW = 0, lastH = 0;
   function resize() {
     const w = container.clientWidth;
     const h = container.clientHeight;
+    if (w <= 0 || h <= 0 || (w === lastW && h === lastH)) return;
+    lastW = w;
+    lastH = h;
     renderer.setSize(w, h);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     frameCamera();
+    renderer.render(scene, camera);
   }
   new ResizeObserver(resize).observe(container);
   resize();
 
-  return { setWaterLevel, setLevel, setAerator, setPump, update };
+  return { setWaterLevel, setLevel, setAerator, setPump, setSpatialRecovery, update };
 }
 
 function startScene() {
@@ -1126,20 +1203,36 @@ function buildCharts() {
     const lines = thresholdLinesFor(item);
     const values = lines.map((l) => l.value);
 
+    const datasets = [{
+      label: item.label,
+      data: [],                       // các điểm {x: mili giây, y: giá trị}
+      borderColor: "#2a78d6",
+      backgroundColor: "#2a78d6",
+      borderWidth: 2,
+      pointRadius: 0,                 // không vẽ chấm; chỉ hiện chấm khi rê chuột
+      pointHoverRadius: 4,
+      tension: 0,
+    }];
+
+    // Nhóm 15.2: thêm đường cong hồi phục mục tiêu (nét đứt) cho biểu đồ Nhiệt độ và DO
+    if (item.id === "temp" || item.id === "do") {
+      const dashColor = item.id === "temp" ? "#e67e22" : "#0ca30c";
+      datasets.push({
+        label: item.id === "temp" ? "Đường hạ nhiệt mục tiêu" : "Đường hồi phục DO mục tiêu",
+        data: [],
+        borderColor: dashColor,
+        backgroundColor: dashColor,
+        borderWidth: 2,
+        borderDash: [6, 4],
+        pointRadius: 0,
+        pointHoverRadius: 3,
+        tension: 0.2,
+      });
+    }
+
     const chart = new Chart(canvas, {
       type: "line",
-      data: {
-        datasets: [{
-          label: item.label,
-          data: [],                       // các điểm {x: mili giây, y: giá trị}
-          borderColor: "#2a78d6",
-          backgroundColor: "#2a78d6",
-          borderWidth: 2,
-          pointRadius: 0,                 // không vẽ chấm; chỉ hiện chấm khi rê chuột
-          pointHoverRadius: 4,
-          tension: 0,
-        }],
-      },
+      data: { datasets },
       options: {
         parsing: false,                   // dữ liệu đã ở dạng {x, y}
         animation: false,                 // cập nhật mỗi 5 giây, không cần hiệu ứng
@@ -1183,8 +1276,16 @@ function refreshWindow() {
   for (const { chart } of charts) {
     const data = chart.data.datasets[0].data;
     while (data.length && data[0].x < min) data.shift();
+    let max = now;
+    // Nếu có đường dự báo hồi phục (dataset thứ 2), mở rộng trục X để nhìn trọn đường nét đứt
+    if (chart.data.datasets.length > 1) {
+      const pred = chart.data.datasets[1].data;
+      if (pred.length) {
+        max = Math.max(now, pred[pred.length - 1].x + 10 * 1000);
+      }
+    }
     chart.options.scales.x.min = min;
-    chart.options.scales.x.max = now;
+    chart.options.scales.x.max = max;
     chart.update("none");
   }
 }
@@ -1342,6 +1443,41 @@ function setupButtons() {
     // Server tự kèm seconds = pump.renew_s và gia hạn, nên ở đây chỉ gửi on/off
     sendCommand("pump", { on: want }, want);
   });
+
+  const btnRetrain = $("btn-retrain");
+  if (btnRetrain) {
+    btnRetrain.addEventListener("click", retrainModel);
+  }
+}
+
+async function retrainModel() {
+  const btn = $("btn-retrain");
+  if (!btn || btn.disabled) return;
+  btn.disabled = true;
+  const oldLabel = btn.textContent;
+  btn.textContent = "Đang học lại...";
+  try {
+    const res = await fetch("/api/recovery/retrain", { method: "POST" });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      showNotice(body.detail || `Không học lại được mô hình (HTTP ${res.status}).`, true);
+      return;
+    }
+    showNotice(
+      `Đã cập nhật mô hình k_pump: ${body.k_pump_old} → ${body.k_pump_new} s⁻¹ ` +
+      `(từ ${body.valid_cycles} chu kỳ bơm, ${body.total_rows} mẫu đo).`,
+      false
+    );
+    if (live.twin && live.twin.recovery) {
+      live.twin.recovery.k_pump = body.k_pump_new;
+      updateRecoveryUI();
+    }
+  } catch (err) {
+    showNotice("Không kết nối được tới server để học lại mô hình.", true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = oldLabel;
+  }
 }
 
 // =====================================================================
@@ -1369,6 +1505,10 @@ function handleMessage(msg) {
     updateCards();
     updateOverallLevel();
     addLivePoint();
+    updateRecoveryUI();
+    if (data.level === "warning" || data.level === "danger") {
+      loadAlerts();
+    }
   } else if (kind === "state") {
     live.state = data;
     // ESP32 báo trạng thái đúng như mong đợi -> hết chờ
@@ -1376,6 +1516,9 @@ function handleMessage(msg) {
       if (pending[device] && data[device] === pending[device].want) clearPending(device);
     }
     renderDevices();
+    updateRecoveryUI();
+    loadEnergy();
+    loadRecoveryHistory();
   }
 }
 
@@ -1417,6 +1560,301 @@ async function pollAutoPause() {
 }
 
 // =====================================================================
+// 9B. NHÓM 15.2: DỰ BÁO HỒI PHỤC, LỊCH SỬ CẢNH BÁO & ĐIỆN NĂNG (kWh)
+// =====================================================================
+const POWER_W = { aerator: 5.0, pump: 5.0 }; // công suất định mức tải 5V (W)
+const ELECTRICITY_PRICE_VND = 2500;          // đơn giá điện tham khảo (VNĐ/kWh)
+let energyChart = null;
+// Lưu ETA ban đầu lúc thiết bị bật để bản đồ IDW lan tỏa 0% -> 100% đúng tiến độ hồi phục
+const recoveryStartEta = { pump: null, aerator: null };
+
+function updateRecoveryUI() {
+  const rec = live.twin && live.twin.recovery;
+  const pumpEtaEl = $("pump-eta");
+  const aeratorEtaEl = $("aerator-eta");
+  const evalEl = $("recovery-eval");
+  const forecastEl = $("energy-forecast");
+  if (!rec) return;
+
+  const pumpOn = !!(live.state && live.state.pump);
+  const aerOn = !!(live.state && live.state.aerator);
+  const curTemp = live.sensors && typeof live.sensors.temp === "number" ? live.sensors.temp : null;
+  const curDo = live.twin && typeof live.twin.do === "number" ? live.twin.do : null;
+  const pumpNeed = curTemp !== null && curTemp > config.pump.cool_on_above_c;
+  const aerNeed = curDo !== null && curDo < config.do_model.aerator_on_below;
+
+  // 1. Đếm ngược thời gian hồi phục dự kiến dạng badge nổi bật (phân biệt rõ Đang BẬT vs Đang TẮT)
+  if (pumpEtaEl) {
+    if (rec.pump_eta_s === 0) {
+      pumpEtaEl.className = "small recovery-eta eta-ok";
+      pumpEtaEl.textContent = `✔ Đã đạt ngưỡng an toàn (≤ ${rec.t_target_c} °C)`;
+    } else if (typeof rec.pump_eta_s === "number") {
+      const s = Math.round(rec.pump_eta_s);
+      if (pumpOn) {
+        pumpEtaEl.className = "small recovery-eta eta-active";
+        pumpEtaEl.textContent = `⏱ Đang làm mát: còn ~${s} s để hạ về ${rec.t_target_c} °C`;
+      } else if (pumpNeed) {
+        pumpEtaEl.className = "small recovery-eta eta-warn";
+        pumpEtaEl.textContent = `⏱ Nếu bật bơm: cần ~${s} s để hạ về ${rec.t_target_c} °C`;
+      } else {
+        pumpEtaEl.className = "small recovery-eta eta-ok";
+        pumpEtaEl.textContent = `✔ Đang ở vùng an toàn (nếu bật cần ~${s} s về ${rec.t_target_c} °C)`;
+      }
+    } else {
+      pumpEtaEl.className = "small recovery-eta eta-warn";
+      pumpEtaEl.textContent = "▲ Chưa đủ điều kiện dự đoán thời gian bơm";
+    }
+  }
+
+  if (aeratorEtaEl) {
+    if (rec.aerator_eta_s === 0) {
+      aeratorEtaEl.className = "small recovery-eta eta-ok";
+      aeratorEtaEl.textContent = `✔ DO đã đạt ngưỡng tắt (≥ ${rec.do_target} ${DO_UNIT})`;
+    } else if (typeof rec.aerator_eta_s === "number") {
+      const s = Math.round(rec.aerator_eta_s);
+      if (aerOn) {
+        aeratorEtaEl.className = "small recovery-eta eta-active";
+        aeratorEtaEl.textContent = `⏱ Đang sục khí: còn ~${s} s để đạt ${rec.do_target} ${DO_UNIT}`;
+      } else if (aerNeed) {
+        aeratorEtaEl.className = "small recovery-eta eta-warn";
+        aeratorEtaEl.textContent = `⏱ Nếu bật sục khí: cần ~${s} s để đạt ${rec.do_target} ${DO_UNIT}`;
+      } else {
+        aeratorEtaEl.className = "small recovery-eta eta-ok";
+        aeratorEtaEl.textContent = `✔ Đang ở vùng an toàn (≥ ${config.do_model.aerator_on_below} ${DO_UNIT} · nếu bật cần ~${s} s)`;
+      }
+    } else {
+      aeratorEtaEl.className = "small recovery-eta eta-warn";
+      aeratorEtaEl.textContent = `▲ Nước quá nóng — cần hạ nhiệt để DO hồi phục về ${rec.do_target} ${DO_UNIT}`;
+    }
+  }
+
+  // 2. Sai số mô hình & phát hiện bất thường phần cứng qua chu kỳ bơm gần nhất
+  if (evalEl) {
+    const parts = [`Mô hình Newton–Ridge: k_pump = ${rec.k_pump} s⁻¹`];
+    if (typeof rec.model_mae_s === "number") {
+      parts.push(`MAE = ${rec.model_mae_s} s`);
+    }
+    let isAnomaly = false;
+    if (rec.last_pump_eval) {
+      const ev = rec.last_pump_eval;
+      const errStr = typeof ev.error_s === "number" ? `${ev.error_s >= 0 ? "+" : ""}${ev.error_s} s` : "—";
+      parts.push(`Chu kỳ gần nhất: thực tế ${ev.actual_s} s vs dự đoán ${ev.pred_s ?? "—"} s (lệch ${errStr})`);
+      // Cảnh báo nếu bơm thực tế chạy lâu hơn dự đoán quá 15s và quá 30%
+      if (typeof ev.pred_s === "number" && ev.pred_s > 0 && (ev.actual_s - ev.pred_s) > Math.max(15, ev.pred_s * 0.3)) {
+        isAnomaly = true;
+        parts.push("⚠ Bơm làm mát chậm hơn dự kiến — kiểm tra bơm hoặc nước cấp");
+      }
+    }
+    evalEl.className = isAnomaly ? "recovery-eval anomaly small" : "recovery-eval muted small";
+    evalEl.textContent = parts.join(" · ");
+  }
+
+  // 3. Ước lượng điện năng cho chu kỳ hồi phục hiện tại (chỉ tính cho thiết bị đang chạy hoặc cần chạy)
+  if (forecastEl) {
+    const pSec = (pumpOn || pumpNeed) && typeof rec.pump_eta_s === "number" && rec.pump_eta_s > 0 ? rec.pump_eta_s : 0;
+    const aSec = (aerOn || aerNeed) && typeof rec.aerator_eta_s === "number" && rec.aerator_eta_s > 0 ? rec.aerator_eta_s : 0;
+    const pWh = (pSec / 3600) * POWER_W.pump;
+    const aWh = (aSec / 3600) * POWER_W.aerator;
+    const totWh = pWh + aWh;
+    if (totWh > 0) {
+      const estVnd = (totWh / 1000) * ELECTRICITY_PRICE_VND;
+      forecastEl.textContent =
+        `⚡ Dự kiến chu kỳ hiện tại: ${totWh.toFixed(4)} Wh (~${estVnd.toFixed(2)} đ) ` +
+        `[Sục khí: ${aWh.toFixed(4)} Wh · Bơm: ${pWh.toFixed(4)} Wh]`;
+    } else {
+      forecastEl.textContent = "⚡ Dự kiến chu kỳ hiện tại: 0 Wh (hệ thống đang ở ngưỡng an toàn)";
+    }
+  }
+
+  // 4. Cập nhật độ lan tỏa bản đồ phân bố không gian IDW trên toàn khối nước 3D
+  // Khớp đúng tiến độ hồi phục (t_elapsed / t_pred_initial) mà thuật toán 15.2 đã tính.
+  if (model && typeof model.setSpatialRecovery === "function") {
+    const pumpOn = !!(live.state && live.state.pump);
+    const aerOn = !!(live.state && live.state.aerator);
+
+    if (!pumpOn || !rec.pump_eta_s) {
+      recoveryStartEta.pump = null;
+    } else if (recoveryStartEta.pump === null || rec.pump_eta_s > recoveryStartEta.pump) {
+      recoveryStartEta.pump = rec.pump_eta_s;
+    }
+
+    if (!aerOn || !rec.aerator_eta_s) {
+      recoveryStartEta.aerator = null;
+    } else if (recoveryStartEta.aerator === null || rec.aerator_eta_s > recoveryStartEta.aerator) {
+      recoveryStartEta.aerator = rec.aerator_eta_s;
+    }
+
+    const pRatio = pumpOn
+      ? (recoveryStartEta.pump ? Math.max(0.2, Math.min(1, 1 - (rec.pump_eta_s || 0) / recoveryStartEta.pump)) : 0.85)
+      : 0;
+    const aRatio = aerOn
+      ? (recoveryStartEta.aerator ? Math.max(0.2, Math.min(1, 1 - (rec.aerator_eta_s || 0) / recoveryStartEta.aerator)) : 0.85)
+      : 0;
+    model.setSpatialRecovery(pRatio, aRatio);
+  }
+
+  // 5. Vẽ đường cong hồi phục nét đứt trên biểu đồ Nhiệt độ và DO
+  const baseMs = (typeof live.twin.ts === "number" ? live.twin.ts : Math.floor(Date.now() / 1000)) * 1000;
+  for (const { item, chart } of charts) {
+    if (chart.data.datasets.length < 2) continue;
+    if (item.id === "temp") {
+      chart.data.datasets[1].data = (rec.cooling_curve || []).map((pt) => ({
+        x: baseMs + pt.dt_s * 1000,
+        y: pt.temp_c,
+      }));
+    } else if (item.id === "do") {
+      chart.data.datasets[1].data = (rec.do_curve || []).map((pt) => ({
+        x: baseMs + pt.dt_s * 1000,
+        y: pt.do,
+      }));
+    }
+  }
+  refreshWindow();
+}
+
+async function loadAlerts() {
+  const tbody = $("alerts-body");
+  if (!tbody) return;
+  try {
+    const res = await fetch("/api/alerts?limit=50");
+    if (!res.ok) return;
+    const body = await res.json();
+    const list = body.alerts || [];
+    tbody.innerHTML = "";
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="3" class="muted">Chưa có cảnh báo nào</td></tr>';
+      return;
+    }
+    for (const a of list) {
+      const tr = document.createElement("tr");
+      const lvl = LEVELS[a.level] ? a.level : "unknown";
+      const tdTime = document.createElement("td");
+      tdTime.textContent = fmtTime(a.ts * 1000, true);
+      const tdLvl = document.createElement("td");
+      const badge = document.createElement("span");
+      badge.className = `badge level-${lvl}`;
+      badge.textContent = `${LEVELS[lvl].icon} ${LEVELS[lvl].text}`;
+      tdLvl.appendChild(badge);
+      const tdMsg = document.createElement("td");
+      tdMsg.textContent = a.message || a.kind;
+      tr.append(tdTime, tdLvl, tdMsg);
+      tbody.appendChild(tr);
+    }
+  } catch (err) {
+    /* im lặng khi mất kết nối */
+  }
+}
+
+function buildEnergyChart() {
+  const canvas = $("energy-chart");
+  if (!canvas) return;
+  energyChart = new Chart(canvas, {
+    type: "bar",
+    data: {
+      labels: ["Máy sục khí (K1)", "Bơm làm mát (K2)"],
+      datasets: [{
+        label: "Điện năng (Wh)",
+        data: [0, 0],
+        backgroundColor: ["#0ca30c", "#2a78d6"],
+        borderRadius: 6,
+        minBarLength: 6,
+      }],
+    },
+    options: {
+      animation: false,
+      maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        y: {
+          beginAtZero: true,
+          title: { display: true, text: "Wh", color: "#6b6a65" },
+          grid: { color: "#ecebe7" },
+        },
+        x: { grid: { display: false } },
+      },
+    },
+  });
+}
+
+async function loadEnergy() {
+  const summaryEl = $("energy-summary");
+  if (!summaryEl) return;
+  try {
+    const res = await fetch("/api/energy?hours=24");
+    if (!res.ok) return;
+    const body = await res.json();
+    const aer = (body.devices && body.devices.aerator) || { run_s: 0, wh: 0, kwh: 0 };
+    const pmp = (body.devices && body.devices.pump) || { run_s: 0, wh: 0, kwh: 0 };
+
+    const costVnd = (body.total_kwh || 0) * ELECTRICITY_PRICE_VND;
+    summaryEl.textContent =
+      `Thực tế 24h: ${body.total_kwh} kWh (${body.total_wh} Wh · ~${costVnd.toFixed(2)} đ) · ` +
+      `Sục khí: ${aer.run_s} s (${aer.wh} Wh) · Bơm: ${pmp.run_s} s (${pmp.wh} Wh)`;
+
+    if (energyChart) {
+      energyChart.data.datasets[0].data = [aer.wh, pmp.wh];
+      energyChart.update("none");
+    }
+  } catch (err) {
+    /* im lặng khi mất kết nối */
+  }
+}
+
+async function loadRecoveryHistory() {
+  const tbody = $("recovery-history-body");
+  if (!tbody) return;
+  try {
+    const res = await fetch("/api/recovery/history?limit=30");
+    if (!res.ok) return;
+    const body = await res.json();
+    const list = body.logs || [];
+    tbody.innerHTML = "";
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="7" class="muted">Chưa có chu kỳ hồi phục nào được ghi nhận</td></tr>';
+      return;
+    }
+    for (const row of list) {
+      const tr = document.createElement("tr");
+      const isPump = row.device === "pump";
+      const unit = isPump ? "°C" : DO_UNIT;
+
+      const tdTime = document.createElement("td");
+      tdTime.textContent = fmtTime(row.ts * 1000, true);
+
+      const tdDev = document.createElement("td");
+      tdDev.textContent = isPump ? "Bơm làm mát (K2)" : "Máy sục khí (K1)";
+
+      const tdRange = document.createElement("td");
+      const sVal = typeof row.start_val === "number" ? fmt(row.start_val) : "—";
+      const eVal = typeof row.end_val === "number" ? fmt(row.end_val) : "—";
+      tdRange.textContent = `${sVal} → ${eVal} ${unit}`;
+
+      const tdPred = document.createElement("td");
+      tdPred.textContent = typeof row.pred_s === "number" ? `${row.pred_s} s` : "N/A";
+
+      const tdActual = document.createElement("td");
+      tdActual.textContent = `${row.actual_s} s`;
+
+      const tdErr = document.createElement("td");
+      if (typeof row.error_s === "number") {
+        tdErr.textContent = `${row.error_s >= 0 ? "+" : ""}${row.error_s} s`;
+        if (Math.abs(row.error_s) > 15) tdErr.className = "state-pending";
+      } else {
+        tdErr.textContent = "—";
+      }
+
+      const tdK = document.createElement("td");
+      tdK.textContent = typeof row.k_pump === "number" ? String(row.k_pump) : "—";
+
+      tr.append(tdTime, tdDev, tdRange, tdPred, tdActual, tdErr, tdK);
+      tbody.appendChild(tr);
+    }
+  } catch (err) {
+    /* im lặng khi mất kết nối */
+  }
+}
+
+// =====================================================================
 // 10. KHỞI ĐỘNG
 // =====================================================================
 async function main() {
@@ -1433,14 +1871,19 @@ async function main() {
   items = buildItems(config);
   buildCards();
   buildCharts();
+  buildEnergyChart();
   startScene();
   setupButtons();
   updateCards();
   updateOverallLevel();
   renderDevices();
+  loadAlerts();
+  loadEnergy();
+  loadRecoveryHistory();
 
   setInterval(refreshWindow, 5000); // cửa sổ thời gian vẫn trôi dù không có số đo mới
   setInterval(pollAutoPause, PAUSE_POLL_MS);
+  setInterval(() => { loadAlerts(); loadEnergy(); loadRecoveryHistory(); }, 10000);
   connectWebSocket();
 }
 

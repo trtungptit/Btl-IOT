@@ -188,6 +188,26 @@ void checkFailsafe() {
 }
 
 // ---------- Cảm biến ----------
+// Lọc trung vị 5 mẫu ADC để loại gai nhiễu điện áp khi relay đóng/ngắt (Nhóm 15.2).
+float readPhMilliVoltsMedian() {
+  constexpr int N = 5;
+  uint32_t samples[N];
+  for (int i = 0; i < N; i++) {
+    samples[i] = analogReadMilliVolts(PIN_PH_ADC);
+    delay(5);
+  }
+  for (int i = 1; i < N; i++) {
+    uint32_t key = samples[i];
+    int j = i - 1;
+    while (j >= 0 && samples[j] > key) {
+      samples[j + 1] = samples[j];
+      j--;
+    }
+    samples[j + 1] = key;
+  }
+  return (float)samples[N / 2];
+}
+
 void runSensors() {
   unsigned long now = millis();
   if (!tempRequested && now - lastSensorMs >= SENSOR_PERIOD_MS) {
@@ -201,14 +221,11 @@ void runSensors() {
     float t = tempSensor.getTempCByIndex(0);
     bool tempOk = (t != DEVICE_DISCONNECTED_C && t != 85.0f);
 
-    uint32_t sum = 0;
-    for (int i = 0; i < PH_SAMPLES; i++) {
-      sum += analogReadMilliVolts(PIN_PH_ADC);
-      delay(2);
-    }
-    float mvPin = sum / (float)PH_SAMPLES;
+    float mvPin = readPhMilliVoltsMedian();
     bool phOk = (mvPin >= 5.0f);          // gần 0 là chưa cắm đầu dò hoặc đứt dây
-    float ph = PH_SLOPE_A * (mvPin * PH_DIVIDER_FACTOR) + PH_OFFSET_B;
+    float ph25 = PH_SLOPE_A * (mvPin * PH_DIVIDER_FACTOR) + PH_OFFSET_B;
+    // Bù nhiệt độ cảm biến pH theo phương trình Nernst quanh điểm trung tính pH = 7 (chuẩn 25 °C = 298.15 K)
+    float ph = tempOk ? (7.0f + (ph25 - 7.0f) * (298.15f / (273.15f + t))) : ph25;
 
     Serial.printf("Nhiệt độ: %s%.2f C   pH: %s%.2f   (mV chân %.0f)\n",
                   tempOk ? "" : "(LỖI) ", t, phOk ? "" : "(LỖI) ", ph, mvPin);

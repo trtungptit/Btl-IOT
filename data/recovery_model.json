@@ -1,0 +1,26 @@
+{
+  "model_type": "newton_cooling_ridge",
+  "trained_at_utc": "2026-12-01T12:46:54.551481+00:00",
+  "dataset": "data\\simulated_pump_cooling.csv",
+  "ridge_alpha": 1.0,
+  "total_cycles": 25,
+  "total_rows": 587,
+  "train_cycles": 20,
+  "test_cycles": 5,
+  "k_pump_s_inv": 0.019016,
+  "k_pump_train_split_s_inv": 0.011872,
+  "test_metrics_temp": {
+    "mae_c": 0.0932,
+    "rmse_c": 0.1168,
+    "r2": 0.99281
+  },
+  "test_metrics_time_to_30c": {
+    "target_temp_c": 30.0,
+    "mae_s": 3.59
+  },
+  "source": "retrain_from_db",
+  "retrained_at_utc": "2026-12-02T02:16:45.837604+00:00",
+  "k_pump_previous_s_inv": 0.011802,
+  "retrain_cycles": 3,
+  "retrain_rows": 26
+}
